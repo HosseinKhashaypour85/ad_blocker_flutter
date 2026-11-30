@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../core/services/sms_promotion_scanner.dart';
+import '../../core/services/sms_notification_access.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_dimensions.dart';
 import '../../core/theme/app_typography.dart';
@@ -220,15 +221,17 @@ class ShieldHeroCard extends StatelessWidget {
   }
 
   Future<void> _activateShield(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
     final consent = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('اجازه بررسی پیامک‌ها'),
         content: const Text(
-          'با هر بار فعال‌کردن سپر، پیامک‌های جدید روی همین گوشی به‌سرعت بررسی می‌شوند. '
-          'متن پیام‌ها و سرشماره‌ها به سرور فرستاده نمی‌شوند. '
-          'پیام‌های OTP، بانکی و اطلاع‌رسانی به‌عنوان تبلیغات ثبت نمی‌شوند. '
-          'برای ادامه، مجوز خواندن پیامک لازم است.',
+          'برای حذف پیامک‌های مسدود از اعلان، پیام‌بان باید برنامهٔ پیش‌فرض SMS شود. پیامک‌ها روی گوشی ذخیره می‌شوند؛ '
+          'پیامک‌های مسدودشده بی‌صدا می‌مانند و برای بقیه اعلان عادی نمایش داده می‌شود. '
+          'متن پیام‌ها به سرور نمی‌رود؛ فقط سرشماره و دلیل گزارش برای بررسی مدیر ارسال می‌شود. '
+          'پس از تأیید مدیر، سرشماره در فهرست سراسری کاربران قرار می‌گیرد. '
+          'این نسخه پیامک متنی را پشتیبانی می‌کند؛ دریافت و نمایش MMS هنوز کامل نیست.',
         ),
         actions: [
           TextButton(
@@ -245,6 +248,19 @@ class ShieldHeroCard extends StatelessWidget {
     if (consent != true || !context.mounted) return;
 
     try {
+      var isDefaultSmsApp = await SmsNotificationAccess.isDefaultSmsApp();
+      if (!isDefaultSmsApp) {
+        isDefaultSmsApp = await SmsNotificationAccess.requestDefaultSmsAppRole();
+        if (!isDefaultSmsApp) {
+          if (context.mounted) {
+            messenger.showSnackBar(
+              const SnackBar(content: Text('برای فیلتر بی‌صدای پیامک‌ها، پیام‌بان باید برنامهٔ پیش‌فرض SMS باشد.')),
+            );
+          }
+          return;
+        }
+      }
+
       var permission = await Permission.sms.status;
       if (!context.mounted) return;
       if (permission.isPermanentlyDenied || permission.isRestricted) {
@@ -324,39 +340,51 @@ class ShieldHeroCard extends StatelessWidget {
           );
           if (goToSettings == true) await openAppSettings();
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
+          messenger.showSnackBar(
             const SnackBar(content: Text('بدون مجوز پیامک، سپر فعال نشد.')),
           );
         }
         return;
       }
 
+      // This app posts notifications itself for allowed SMS and skips blocked ones.
+      if (await Permission.notification.isDenied) {
+        await Permission.notification.request();
+      }
+      if (!context.mounted) return;
+
       final senders = await SmsPromotionScanner().scanPromotionalSenders();
       if (!context.mounted) return;
 
-      if (senders.isNotEmpty) {
-        context.read<BlocklistBloc>().add(AddSmsSendersToBlocklistEvent(senders));
-      }
-      context.read<ShieldBloc>().add(const ToggleShieldEvent(true));
-      ScaffoldMessenger.of(context).showSnackBar(
+      final blocklistBloc = context.read<BlocklistBloc>();
+      final shieldBloc = context.read<ShieldBloc>();
+      final blockedSenders = <String>{
+        ...blocklistBloc.state.allSenders.map((item) => item.address),
+        ...senders,
+      };
+      await SmsNotificationAccess.syncBlockedSenders(blockedSenders);
+      await SmsNotificationAccess.setShieldEnabled(true);
+      blocklistBloc.add(AddSmsSendersToBlocklistEvent(senders));
+      shieldBloc.add(const ToggleShieldEvent(true));
+      messenger.showSnackBar(
         SnackBar(
           content: Text(
             senders.isEmpty
-                ? 'پیامک‌های تازه بررسی شدند؛ مورد تبلیغاتی پیدا نشد. سپر فعال شد.'
-                : '${senders.length} سرشماره تبلیغاتی پیدا شد و سپر فعال شد.',
+                ? 'پیامک‌های تازه بررسی شدند؛ سپر فعال شد.'
+                : '${senders.length} سرشماره پیدا شد؛ سپر فعال شد و گزارش‌ها برای بررسی ارسال می‌شوند.',
           ),
         ),
       );
     } on PlatformException catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           content: Text(error.message ?? 'بررسی پیامک‌ها ناموفق بود؛ سپر فعال نشد.'),
         ),
       );
     } catch (_) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         const SnackBar(content: Text('بررسی پیامک‌ها ناموفق بود؛ سپر فعال نشد.')),
       );
     }

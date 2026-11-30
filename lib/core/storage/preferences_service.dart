@@ -92,4 +92,10 @@ class PreferencesService {
 
   Future<bool> setCachedProtectedSendersJson(String jsonStr) =>
       _prefs.setString(AppConstants.keyCachedProtectedSenders, jsonStr);
+
+  Set<String> get reportedSmsSenders =>
+      _prefs.getStringList(AppConstants.keyReportedSmsSenders)?.toSet() ?? <String>{};
+
+  Future<bool> setReportedSmsSenders(Set<String> senders) =>
+      _prefs.setStringList(AppConstants.keyReportedSmsSenders, senders.toList());
 }

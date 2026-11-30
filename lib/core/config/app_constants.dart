@@ -12,6 +12,7 @@ class AppConstants {
   static const String keyOnboardingCompleted = 'onboarding_completed';
   static const String keyCachedBlockedSenders = 'cached_blocked_senders';
   static const String keyCachedProtectedSenders = 'cached_protected_senders';
+  static const String keyReportedSmsSenders = 'reported_sms_senders';
 
   // Iranian Phone & Header Regular Expressions
   static final RegExp personalMobileRegex = RegExp(r'^(\+98|0)?9\d{9}$');

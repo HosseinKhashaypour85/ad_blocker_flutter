@@ -10,8 +10,6 @@ import 'data/repositories/adblocker_repository.dart';
 import 'presentation/bloc/blocklist/blocklist_bloc.dart';
 import 'presentation/bloc/blocklist/blocklist_event.dart';
 import 'presentation/bloc/report/report_bloc.dart';
-import 'presentation/bloc/settings/settings_bloc.dart';
-import 'presentation/bloc/settings/settings_event.dart';
 import 'presentation/bloc/shield/shield_bloc.dart';
 import 'presentation/bloc/shield/shield_event.dart';
 import 'presentation/screens/main_shell_screen.dart';
@@ -20,8 +18,9 @@ import 'presentation/screens/onboarding/onboarding_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 1. Initialize persistent storage
+  // 1. Initialize persistent storage and start every app session with the shield off.
   final prefsService = await PreferencesService.init();
+  await prefsService.setShieldEnabled(false);
 
   // 2. Initialize API Client
   ApiClient().setBaseUrl(prefsService.apiBaseUrl);
@@ -51,12 +50,6 @@ void main() async {
           create: (_) => ReportBloc(
             repository,
           ),
-        ),
-        BlocProvider(
-          create: (_) => SettingsBloc(
-            prefsService,
-            repository,
-          )..add(const LoadSettingsEvent()),
         ),
       ],
       child: PayamBanApp(prefs: prefsService),

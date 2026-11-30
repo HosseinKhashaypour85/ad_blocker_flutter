@@ -50,7 +50,7 @@ class DashboardScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'سلام، آرین عزیز 👋',
+                    'سلام، به پیام‌بان خوش آمدید 👋',
                     style: AppTypography.headlineLgMobile(color: AppColors.onSurface),
                   ),
                 ],

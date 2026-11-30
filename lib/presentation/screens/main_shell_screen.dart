@@ -5,7 +5,8 @@ import '../widgets/app_header.dart';
 import 'blocklist/blocklist_screen.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'report/report_screen.dart';
-import 'settings/settings_screen.dart';
+import 'donation/donation_screen.dart';
+import 'messages/sms_inbox_screen.dart';
 
 class MainShellScreen extends StatefulWidget {
   final PreferencesService prefs;
@@ -23,7 +24,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
     'پیشخوان هوشمند پیام‌بان',
     'فهرست مسدودها و قوانین',
     'گزارش فرستنده مشکوک',
-    'تنظیمات اپلیکیشن پیام‌بان',
+    'حمایت از پیام‌بان',
+    'پیامک‌ها',
   ];
 
   void _onSelectTab(int index) {
@@ -38,7 +40,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
       DashboardScreen(onNavigateTab: _onSelectTab),
       const BlocklistScreen(),
       const ReportScreen(),
-      const SettingsScreen(),
+      const DonationScreen(),
+      const SmsInboxScreen(),
     ];
 
     return Scaffold(
@@ -67,9 +70,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
             label: 'ثبت گزارش',
           ),
           NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings, color: AppColors.secondary),
-            label: 'تنظیمات',
+            icon: Icon(Icons.volunteer_activism_outlined),
+            selectedIcon: Icon(Icons.volunteer_activism, color: AppColors.secondary),
+            label: 'دونیت',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.sms_outlined),
+            selectedIcon: Icon(Icons.sms, color: AppColors.secondary),
+            label: 'پیامک‌ها',
           ),
         ],
       ),

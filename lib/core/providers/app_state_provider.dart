@@ -97,7 +97,12 @@ class AppStateProvider extends ChangeNotifier {
     try {
       _isServerHealthy = await _repository.checkHealth();
       if (_isServerHealthy) {
-        _rules = await _repository.getRules();
+        final result = await _repository.getRules();
+        if (result case ApiSuccess<RulesModel>(:final data)) {
+          _rules = data;
+        } else if (result case ApiError<RulesModel>(:final message)) {
+          _errorMessage = message;
+        }
       }
     } catch (e) {
       _errorMessage = e.toString();

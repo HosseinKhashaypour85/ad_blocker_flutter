@@ -24,7 +24,7 @@ class AppConfig {
 
   /// Default Filter Strategy Settings
   static const double defaultSensitivity = 0.75;
-  static const bool defaultShieldEnabled = true;
+  static const bool defaultShieldEnabled = false;
   static const bool defaultNotificationsEnabled = true;
   static const String defaultFilterMode = 'auto_block'; // auto_block, notify, report_only
 }

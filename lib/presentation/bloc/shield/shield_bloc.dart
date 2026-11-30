@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/connectivity_service.dart';
+import '../../../core/services/sms_notification_access.dart';
 import '../../../core/storage/preferences_service.dart';
 import '../../../data/repositories/adblocker_repository.dart';
 import 'shield_event.dart';
@@ -30,7 +31,9 @@ class ShieldBloc extends Bloc<ShieldEvent, ShieldState> {
     LoadShieldStatusEvent event,
     Emitter<ShieldState> emit,
   ) async {
-    emit(state.copyWith(isShieldEnabled: _prefs.isShieldEnabled));
+    final enabled = _prefs.isShieldEnabled;
+    await SmsNotificationAccess.setShieldEnabled(enabled);
+    emit(state.copyWith(isShieldEnabled: enabled));
     add(const CheckServerHealthEvent());
   }
 
@@ -40,6 +43,7 @@ class ShieldBloc extends Bloc<ShieldEvent, ShieldState> {
   ) async {
     final newValue = event.explicitValue ?? !state.isShieldEnabled;
     await _prefs.setShieldEnabled(newValue);
+    await SmsNotificationAccess.setShieldEnabled(newValue);
     emit(state.copyWith(isShieldEnabled: newValue));
   }
 

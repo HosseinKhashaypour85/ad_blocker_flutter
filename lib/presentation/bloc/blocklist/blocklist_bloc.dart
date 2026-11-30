@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/storage/preferences_service.dart';
+import '../../../core/services/sms_notification_access.dart';
 import '../../../core/config/app_constants.dart';
 import '../../../core/network/api_result.dart';
 import '../../../core/utils/persian_utils.dart';
@@ -34,9 +35,11 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
 
     switch (result) {
       case ApiSuccess<List<SenderItem>>(:final data):
-        // If server returns empty list → show design mock senders for demo
-        final baseSenders = data.isEmpty ? _getDesignSenders() : data;
-        final senders = _mergeSenders(baseSenders, _readCachedSenders());
+        final senders = _mergeSenders(data, _readCachedSenders());
+        await _saveCachedSenders(senders);
+        await SmsNotificationAccess.syncBlockedSenders(
+          senders.map((item) => item.address),
+        );
         final filtered = _applyFilters(senders, state.selectedType, state.searchQuery);
         emit(state.copyWith(
           allSenders: senders,
@@ -45,7 +48,10 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
         ));
 
       case ApiError<List<SenderItem>>(:final message, :final isConnectionError):
-        final fallback = _getDesignSenders();
+        final fallback = _readCachedSenders();
+        await SmsNotificationAccess.syncBlockedSenders(
+          fallback.map((item) => item.address),
+        );
         final filtered = _applyFilters(fallback, state.selectedType, state.searchQuery);
         emit(state.copyWith(
           allSenders: fallback,
@@ -86,20 +92,33 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
       createdAt: DateTime.now(),
     );
 
-    // Try admin blocklist endpoint first; fall back to public report
     final adminResult = await _repository.adminAddBlockedSender(event.sender, event.reason);
-    if (adminResult is ApiError) {
-      // Admin key missing or server error → submit as a public report
-      await _repository.reportSender(sender: event.sender, reason: event.reason);
+    final String toastMessage;
+    if (adminResult is ApiSuccess) {
+      toastMessage = 'شماره ${PersianUtils.formatSenderAddress(event.sender)} به فهرست سراسری اضافه شد.';
+    } else {
+      final reportResult = await _repository.reportSender(
+        sender: event.sender,
+        reason: event.reason,
+      );
+      toastMessage = reportResult is ApiSuccess
+          ? 'گزارش ${PersianUtils.formatSenderAddress(event.sender)} برای بررسی و افزودن به فهرست سراسری ارسال شد.'
+          : 'شماره به فهرست محلی اضافه شد؛ ارسال گزارش به سرور ناموفق بود.';
     }
 
-    final updated = [newItem, ...state.allSenders];
+    final updated = [
+      newItem,
+      ...state.allSenders.where((item) => item.address != newItem.address),
+    ];
+    await _saveCachedSenders(updated);
+    await SmsNotificationAccess.syncBlockedSenders(
+      updated.map((item) => item.address),
+    );
     final filtered = _applyFilters(updated, state.selectedType, state.searchQuery);
     emit(state.copyWith(
       allSenders: updated,
       filteredSenders: filtered,
-      toastMessage:
-          'شماره ${PersianUtils.formatSenderAddress(event.sender)} به فهرست مسدودها اضافه شد.',
+      toastMessage: toastMessage,
     ));
   }
 
@@ -107,7 +126,11 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
     AddSmsSendersToBlocklistEvent event,
     Emitter<BlocklistState> emit,
   ) async {
-    final existingAddresses = state.allSenders.map((item) => item.address.toLowerCase()).toSet();
+    final cached = _readCachedSenders();
+    final existingAddresses = [
+      ...state.allSenders,
+      ...cached,
+    ].map((item) => item.address.toLowerCase()).toSet();
     final newItems = event.senders
         .map((sender) => sender.trim())
         .where((sender) => sender.isNotEmpty && !existingAddresses.contains(sender.toLowerCase()))
@@ -118,17 +141,44 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
             ))
         .toList();
 
-    if (newItems.isEmpty) {
-      emit(state.copyWith(toastMessage: 'فرستنده تبلیغاتی جدیدی پیدا نشد.'));
-      return;
-    }
+    final updated = _mergeSenders([...newItems, ...state.allSenders], cached);
+    final pendingLocalReports = updated
+        .where((item) => item.reason == 'تبلیغاتی شناسایی‌شده در پیامک‌ها')
+        .where((item) => !_preferences.reportedSmsSenders.contains(item.address.toLowerCase()))
+        .toList();
+    final reports = await Future.wait(
+      pendingLocalReports.map((item) => _repository.reportSender(
+            sender: item.address,
+            reason: 'تبلیغات مزاحم؛ گزارش‌شده با رضایت کاربر پیام‌بان',
+          )),
+    );
 
-    final updated = [...newItems, ...state.allSenders];
+    final reported = _preferences.reportedSmsSenders;
+    var sentCount = 0;
+    for (var index = 0; index < reports.length; index++) {
+      if (reports[index] is ApiSuccess) {
+        reported.add(pendingLocalReports[index].address.toLowerCase());
+        sentCount++;
+      }
+    }
+    await _preferences.setReportedSmsSenders(reported);
     await _saveCachedSenders(updated);
+    await SmsNotificationAccess.syncBlockedSenders(
+      updated.map((item) => item.address),
+    );
+
+    final toastMessage = pendingLocalReports.isNotEmpty && sentCount == 0
+        ? '${newItems.length} سرشماره به فهرست محلی افزوده شد؛ ارسال گزارش به API ناموفق بود و در فعال‌سازی بعدی دوباره تلاش می‌شود.'
+        : sentCount > 0
+            ? '$sentCount گزارش به API ارسال شد؛ پس از تأیید مدیر، سرشماره‌ها در فهرست سراسری همهٔ کاربران قرار می‌گیرند.'
+            : newItems.isNotEmpty
+                ? '${newItems.length} سرشماره به فهرست محلی افزوده شد.'
+                : 'فرستنده تبلیغاتی جدیدی پیدا نشد.';
+
     emit(state.copyWith(
       allSenders: updated,
       filteredSenders: _applyFilters(updated, state.selectedType, state.searchQuery),
-      toastMessage: '${newItems.length} فرستنده تبلیغاتی به فهرست محلی اضافه شد.',
+      toastMessage: toastMessage,
     ));
   }
 
@@ -178,6 +228,9 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
     final updated = state.allSenders.where((s) => s.address != event.sender).toList();
     final filtered = _applyFilters(updated, state.selectedType, state.searchQuery);
     await _saveCachedSenders(updated);
+    await SmsNotificationAccess.syncBlockedSenders(
+      updated.map((item) => item.address),
+    );
     emit(state.copyWith(
       allSenders: updated,
       filteredSenders: filtered,
@@ -236,38 +289,5 @@ class BlocklistBloc extends Bloc<BlocklistEvent, BlocklistState> {
     return result;
   }
 
-  // ─── Design mock data (shown when server returns empty or is offline) ──────
 
-  static List<SenderItem> _getDesignSenders() => [
-        SenderItem(
-          address: '09904128841',
-          reason: 'فیشینگ ابلاغیه ثنا و کلاهبرداری اینترنتی',
-          createdAt: DateTime.now().subtract(const Duration(minutes: 15)),
-        ),
-        SenderItem(
-          address: '50004000912',
-          reason: 'تبلیغات مکرر تجاری و املاک خارج از ساعت مجاز',
-          createdAt: DateTime.now().subtract(const Duration(hours: 1)),
-        ),
-        SenderItem(
-          address: '20008899',
-          reason: 'تبلیغ نامعتبر وام و برنده شدن جایزه',
-          createdAt: DateTime.now().subtract(const Duration(hours: 3)),
-        ),
-        SenderItem(
-          address: 'VIP-OFFER',
-          reason: 'ارسال انبوه پیامک متنی بدون شناسه ثبت‌شده',
-          createdAt: DateTime.now().subtract(const Duration(hours: 5)),
-        ),
-        SenderItem(
-          address: '09128889900',
-          reason: 'پیامک جعلی حساب بانکی و رمز پویا',
-          createdAt: DateTime.now().subtract(const Duration(hours: 8)),
-        ),
-        SenderItem(
-          address: '10003030',
-          reason: 'تبلیغات خودکار خدمات غیرضروری',
-          createdAt: DateTime.now().subtract(const Duration(days: 1)),
-        ),
-      ];
 }
